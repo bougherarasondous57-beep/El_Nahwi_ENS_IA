@@ -1,19 +1,19 @@
+import time
 import streamlit as st
 from google import genai
 from google.genai import types
 
 st.set_page_config(page_title="النحوي الذكي", page_icon="📖")
-st.title("📖 النحوي الذكي")
+st.title("النحوي الذكي 📖")
 
-system_instruction = """
-أنت «النحوي الذكي»، مساعد تعليمي متخصص في مادة النحو العربي.
-اشرح القواعد بوضوح، وأعرب الكلمات والجمل إعراباً تاماً ومفصلاً مع بيان النوع، الموقع الإعرابي، الحالة، العلامة، والسبب، باللغة العربية الفصحى السليمة.
+SYSTEM_INSTRUCTION = """
+أنت «النحوي الذكي»، مساعد تعليمي متخصص في مادة النحو العربي والإعراب.
+بيّن الموقع الإعرابي، والحالة، والعلامة، والسبب، باللغة العربية الفصحى السليمة والواضحة.
 """
 
-raw_key = st.secrets.get("GEMINI_API_KEY") or st.text_input(
-    "أدخلي مفتاح Gemini API Key هنا:", type="password"
-)
-api_key = raw_key.strip() if raw_key else ""
+secret_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
+input_key = st.text_input("أدخلي مفتاح Gemini API Key هنا:", type="password")
+api_key = (input_key or secret_key or "").strip()
 
 if not api_key:
     st.warning("يرجى إدخال مفتاح API للبدء.")
@@ -28,33 +28,46 @@ for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
-prompt = st.chat_input("اكتبي جملة أو سؤالاً نحوياً هنا...")
-if prompt:
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
 
-    history = [
-        types.Content(
-            role="user" if m["role"] == "user" else "model",
-            parts=[types.Part.from_text(text=m["content"])],
-        )
-        for m in st.session_state.messages
-    ]
+def generate_nahwi_reply(prompt: str) -> str:
+    models = ("gemini-3.8-flash", "gemini-3.5-flash-lite")
+    retries = 3
 
-    with st.chat_message("assistant"):
-        with st.spinner("جاري التحليل..."):
+    for model_name in models:
+        for attempt in range(retries):
             try:
                 response = client.models.generate_content(
-                    model="gemini-3.8-flash",
-                    contents=history,
+                    model=model_name,
+                    contents=prompt,
                     config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
+                        system_instruction=SYSTEM_INSTRUCTION,
                     ),
                 )
-                reply = response.text or "لم أتمكن من توليد رد."
-            except Exception as e:
-                reply = f"حدث خطأ أثناء الاتصال بالنموذج:\n\n`{e}`"
+                if response and response.text:
+                    return response.text
+                return "لم يرد النموذج بنص واضح، يرجى إعادة المحاولة."
+            except Exception as exc:
+                err_text = str(exc)
+                if "503" in err_text or "UNAVAILABLE" in err_text:
+                    if attempt < retries - 1:
+                        time.sleep(2 ** (attempt + 1))
+                        continue
+                    break
+                return f"حدث خطأ أثناء الاتصال بالنموذج: {err_text}"
+
+    return "النموذج مضغوط حالياً لكثرة الطلبات، يرجى المحاولة بعد قليل."
+
+
+user_prompt = st.chat_input("...اكتبي جملة أو سؤالاً نحوياً هنا")
+
+if user_prompt:
+    st.session_state.messages.append({"role": "user", "content": user_prompt})
+    with st.chat_message("user"):
+        st.markdown(user_prompt)
+
+    with st.chat_message("assistant"):
+        with st.spinner("جاري التحليل النحوي..."):
+            reply = generate_nahwi_reply(user_prompt)
             st.markdown(reply)
 
     st.session_state.messages.append({"role": "assistant", "content": reply})
